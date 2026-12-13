@@ -18,8 +18,12 @@ warnings.filterwarnings("ignore")  # silence the TV's self-signed cert warning
 from samsungtvws import SamsungTVWS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(HERE, "config.json")
-TOKEN_FILE = os.path.join(HERE, "token.txt")
+# Where the pairing token, config, and cache live. Override with FRAME_DATA_DIR
+# (e.g. a mounted volume in Docker); defaults to the app folder for local use.
+DATA_DIR = os.environ.get("FRAME_DATA_DIR", HERE)
+os.makedirs(DATA_DIR, exist_ok=True)
+CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+TOKEN_FILE = os.path.join(DATA_DIR, "token.txt")
 APP_NAME = "PC Frame Manager"
 
 

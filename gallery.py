@@ -15,9 +15,9 @@ from flask import (Flask, Response, abort, redirect, request,
                    send_file, url_for)
 from PIL import Image
 
-from frame_config import HERE, get_art, resolve_host
+from frame_config import DATA_DIR, get_art, resolve_host
 
-CACHE_DIR = os.path.join(HERE, "cache")
+CACHE_DIR = os.path.join(DATA_DIR, "cache")
 USER_PREFIX = "MY_"  # your uploads; Art Store items use other prefixes (SAM- etc.)
 PANEL = (3840, 2160)  # Frame 4K panel, 16:9
 
@@ -286,5 +286,7 @@ def upload():
 
 
 if __name__ == "__main__":
-    print("Frame TV Gallery -> open http://127.0.0.1:5000")
-    app.run(host="127.0.0.1", port=5000, threaded=True)
+    bind = os.environ.get("GALLERY_BIND", "127.0.0.1")  # 0.0.0.0 in Docker
+    port = int(os.environ.get("PORT", "5000"))
+    print(f"Frame TV Gallery -> http://{bind}:{port}")
+    app.run(host=bind, port=port, threaded=True)

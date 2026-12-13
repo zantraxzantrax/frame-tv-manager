@@ -1,0 +1,24 @@
+services:
+  frame-tv-manager:
+    build: .
+    image: frame-tv-manager
+    container_name: frame-tv-manager
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      # Your Frame TV's IP. Set it in a .env file (see .env.example) or here.
+      # Needed in the default bridge network, where auto-discovery can't see
+      # your LAN. Not needed if you use host networking (see below).
+      - FRAME_TV_HOST=${FRAME_TV_HOST}
+      - GALLERY_BIND=0.0.0.0
+      - PORT=5000
+    volumes:
+      # Keeps the pairing token, TV config, and thumbnail cache across restarts.
+      - ./data:/data
+
+    # --- Alternative: host networking (Linux only) ---
+    # Lets the container auto-discover the TV and skip FRAME_TV_HOST. If you use
+    # this, remove the `ports:` block above (host mode ignores it) and the app
+    # is reached at http://<server-ip>:5000.
+    #   network_mode: host

@@ -91,6 +91,49 @@ venv\Scripts\python frame.py <command>
 | `mattes` | List available mattes / photo filters |
 | `artmode on\|off` | Toggle Art Mode |
 
+## Run with Docker (headless server)
+
+Run the gallery on an always-on box (home server, NAS, etc.) and reach it from
+any browser on your network.
+
+1. Clone on the server and set your TV's IP:
+   ```bash
+   git clone https://github.com/zantraxzantrax/frame-tv-manager.git
+   cd frame-tv-manager
+   cp .env.example .env     # then edit .env: FRAME_TV_HOST=<your TV's IP>
+   ```
+2. Provide the pairing token — either copy an existing `token.txt` into `data/`,
+   or let it pair on first run (the TV shows an **Allow** popup the first time
+   you open the gallery; accept it with the remote within 30s):
+   ```bash
+   mkdir -p data
+   # optional, skips re-pairing:  cp /path/to/token.txt data/
+   ```
+3. Build and start:
+   ```bash
+   docker compose up -d --build
+   ```
+
+The gallery is now at **http://&lt;server-ip&gt;:5000**. The token, TV config, and
+thumbnail cache persist in `./data` across restarts.
+
+**Networking:** in Docker's default bridge network, auto-discovery can't see
+your LAN, so `FRAME_TV_HOST` must be set. On Linux you can instead uncomment
+`network_mode: host` in `docker-compose.yml` to enable discovery and drop the
+`FRAME_TV_HOST` requirement.
+
+## Add to your dashboard
+
+Point any dashboard tile at `http://<server-ip>:5000`. Example for
+[gethomepage.dev](https://gethomepage.dev) (`services.yaml`):
+
+```yaml
+- Frame TV:
+    icon: samsung-smartthings.png
+    href: http://<server-ip>:5000
+    description: Manage the Frame TV art collection
+```
+
 ## Notes & known quirks
 
 - **Thumbnails are 384×216.** That's all the API serves — there is **no

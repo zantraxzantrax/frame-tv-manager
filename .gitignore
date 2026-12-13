@@ -6,6 +6,9 @@ token.txt
 config.json
 cache/
 *.log
+.env
+data/
+data_test/
 
 # Python environment
 venv/

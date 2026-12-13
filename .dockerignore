@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+data/
+cache/
+token.txt
+config.json
+*.log
+*.bat
+README.md
