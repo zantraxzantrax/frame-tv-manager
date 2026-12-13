@@ -9,6 +9,7 @@ Thumbnails are cached on disk (cache/) so only the first load is slow.
 import io
 import os
 import threading
+import time
 import zipfile
 
 from flask import (Flask, Response, abort, redirect, request,
@@ -285,8 +286,46 @@ def upload():
     return redirect(url_for("index"))
 
 
+def prewarm_cache():
+    """Background: pull every thumbnail into the disk cache so the first
+    browse is instant instead of fetching from the TV as you scroll."""
+    try:
+        with tv_lock:
+            items = art().available()
+    except Exception as e:
+        print(f"[prewarm] skipped (can't reach TV yet): {e}", flush=True)
+        return
+    seen, ids = set(), []
+    for i in items:
+        cid = i.get("content_id")
+        if cid and cid not in seen:
+            seen.add(cid)
+            ids.append(cid)
+    todo = [c for c in ids
+            if not os.path.exists(os.path.join(CACHE_DIR, f"{c}.jpg"))]
+    print(f"[prewarm] {len(todo)} thumbnails to fetch, "
+          f"{len(ids) - len(todo)} already cached", flush=True)
+    batch, done = 25, 0
+    for start in range(0, len(todo), batch):
+        chunk = todo[start:start + batch]
+        try:
+            with tv_lock:
+                result = art().get_thumbnail_list(chunk)
+            for name, data in result.items():
+                with open(os.path.join(CACHE_DIR, name), "wb") as fh:
+                    fh.write(data)
+            done += len(result)
+            print(f"[prewarm] {done}/{len(todo)}", flush=True)
+        except Exception as e:
+            print(f"[prewarm] batch failed, continuing: {e}", flush=True)
+        time.sleep(0.3)  # breathe between batches
+    print(f"[prewarm] complete ({done} newly cached)", flush=True)
+
+
 if __name__ == "__main__":
     bind = os.environ.get("GALLERY_BIND", "127.0.0.1")  # 0.0.0.0 in Docker
     port = int(os.environ.get("PORT", "5000"))
+    if os.environ.get("PREWARM", "1") != "0":
+        threading.Thread(target=prewarm_cache, daemon=True).start()
     print(f"Frame TV Gallery -> http://{bind}:{port}")
     app.run(host=bind, port=port, threaded=True)
