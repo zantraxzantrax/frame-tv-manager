@@ -103,7 +103,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
    <span id="rotmsg" class="muted"></span>
  </form>
  <form id="upform" class="up" method="post" action="{upload_url}" enctype="multipart/form-data">
-   <input type="file" name="image" accept="image/*" required>
+   <input type="file" name="image" accept="image/*" multiple required>
    <label class="chk"><input type="checkbox" name="fit" value="1" checked> Fit to 4K</label>
    <input type="submit" value="Upload to TV">
  </form>
@@ -244,44 +244,56 @@ function submitBulk(){
   document.getElementById('bulkids').value = ids.join(',');
   return true;
 }
-// AJAX upload with a progress bar: real % while the file reaches the server,
-// then a pulsing bar while the server pushes it to the TV.
+// AJAX upload with a progress bar. Supports multiple files: each is sent
+// one at a time (the TV takes them serially) with per-file progress, then
+// the page reloads. Real % while a file reaches the server, then a pulsing
+// bar while the server pushes it to the TV.
 (function(){
   const form = document.getElementById('upform');
   if(!form) return;
   const wrap = document.getElementById('pbwrap');
   const bar = document.getElementById('pbar');
+  const fileInput = form.querySelector('input[type=file]');
+  const btn = form.querySelector('input[type=submit]');
   form.addEventListener('submit', function(e){
-    const file = form.querySelector('input[type=file]');
-    if(!file || !file.files.length) return;      // nothing picked: let it be
+    if(!fileInput.files.length) return;          // nothing picked: let it be
     e.preventDefault();
-    const btn = form.querySelector('input[type=submit]');
+    const files = [...fileInput.files];
+    const fit = form.querySelector('input[name=fit]').checked;
     const orig = btn.value;
     btn.disabled = true;
-    wrap.classList.add('on'); wrap.classList.remove('tv'); bar.style.width = '0';
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', form.action, true);
-    xhr.upload.onprogress = function(ev){
-      if(ev.lengthComputable){
-        const pct = Math.round(ev.loaded / ev.total * 100);
-        bar.style.width = pct + '%';
-        btn.value = 'Uploading ' + pct + '%';
-      }
-    };
-    xhr.upload.onload = function(){            // bytes delivered; TV push begins
-      wrap.classList.add('tv');
-      btn.value = 'Sending to TV…';
-    };
-    xhr.onload = function(){
-      if(xhr.status >= 200 && xhr.status < 400){ window.location = '/'; }
-      else { fail('Upload failed (' + xhr.status + ')'); }
-    };
-    xhr.onerror = function(){ fail('Upload failed (network error)'); };
+    wrap.classList.add('on');
+    let i = 0;
     function fail(msg){
       wrap.classList.remove('on','tv'); btn.disabled = false; btn.value = orig;
       alert(msg);
     }
-    xhr.send(new FormData(form));
+    function next(){
+      if(i >= files.length){ window.location = '/'; return; }
+      const label = files.length > 1 ? ('File ' + (i+1) + '/' + files.length + ' ') : '';
+      const fd = new FormData();
+      fd.append('image', files[i]);
+      if(fit) fd.append('fit', '1');
+      fd.append('ajax', '1');
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', form.action, true);
+      wrap.classList.remove('tv'); bar.style.width = '0';
+      xhr.upload.onprogress = function(ev){
+        if(ev.lengthComputable){
+          const pct = Math.round(ev.loaded / ev.total * 100);
+          bar.style.width = pct + '%';
+          btn.value = label + pct + '%';
+        }
+      };
+      xhr.upload.onload = function(){ wrap.classList.add('tv'); btn.value = label + 'to TV…'; };
+      xhr.onload = function(){
+        if(xhr.status >= 200 && xhr.status < 400){ i++; next(); }
+        else { fail('Upload failed on file ' + (i+1) + ' (' + xhr.status + ')'); }
+      };
+      xhr.onerror = function(){ fail('Upload failed on file ' + (i+1)); };
+      xhr.send(fd);
+    }
+    next();
   });
 })();
 // Slideshow rotation: fire-and-forget to the TV, then a brief confirmation.
@@ -506,6 +518,8 @@ def upload():
         ftype = "PNG" if f.filename.lower().endswith(".png") else "JPEG"
     with tv_lock:
         art().upload(data, file_type=ftype, matte="none")
+    if request.form.get("ajax") == "1":
+        return ("", 204)
     return redirect(url_for("index"))
 
 
