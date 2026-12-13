@@ -1,0 +1,290 @@
+#!/usr/bin/env python
+"""Local web gallery for the Samsung Frame TV art collection.
+
+Run it, then open http://127.0.0.1:5000 in a browser. Shows thumbnails of the
+art stored on the TV; click to display, delete, or upload new images.
+
+Thumbnails are cached on disk (cache/) so only the first load is slow.
+"""
+import io
+import os
+import threading
+import zipfile
+
+from flask import (Flask, Response, abort, redirect, request,
+                   send_file, url_for)
+from PIL import Image
+
+from frame_config import HERE, get_art, resolve_host
+
+CACHE_DIR = os.path.join(HERE, "cache")
+USER_PREFIX = "MY_"  # your uploads; Art Store items use other prefixes (SAM- etc.)
+PANEL = (3840, 2160)  # Frame 4K panel, 16:9
+
+os.makedirs(CACHE_DIR, exist_ok=True)
+HOST = resolve_host()  # find the TV once at startup
+app = Flask(__name__)
+tv_lock = threading.Lock()  # one websocket conversation at a time
+
+
+def art():
+    return get_art(HOST)
+
+
+def fit_4k(data):
+    """Resize-to-fill 3840x2160 with a center crop; return JPEG bytes."""
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    tw, th = PANEL
+    sw, sh = img.size
+    scale = max(tw / sw, th / sh)
+    img = img.resize((round(sw * scale), round(sh * scale)), Image.LANCZOS)
+    nw, nh = img.size
+    left, top = (nw - tw) // 2, (nh - th) // 2
+    img = img.crop((left, top, left + tw, top + th))
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=92)
+    return out.getvalue()
+
+
+PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<title>Frame TV Gallery</title>
+<style>
+ body{{background:#141416;color:#eaeaea;font-family:Segoe UI,system-ui,sans-serif;margin:0}}
+ header{{position:sticky;top:0;background:#1d1d20;padding:14px 20px;border-bottom:1px solid #2c2c31;
+   display:flex;align-items:center;gap:18px;flex-wrap:wrap;z-index:10}}
+ h1{{font-size:17px;margin:0;font-weight:600}}
+ .muted{{color:#8a8a92;font-size:13px}}
+ a.btn,button,input[type=submit]{{background:#2d2d33;color:#eaeaea;border:1px solid #3a3a42;
+   border-radius:7px;padding:7px 12px;font-size:13px;cursor:pointer;text-decoration:none}}
+ a.btn:hover,button:hover{{background:#3a3a42}}
+ form.up{{display:flex;align-items:center;gap:10px;margin-left:auto;flex-wrap:wrap}}
+ .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;padding:20px}}
+ .card{{position:relative;background:#1d1d20;border:1px solid #2c2c31;border-radius:10px;overflow:hidden}}
+ .card.cur{{border-color:#d8a24a;box-shadow:0 0 0 1px #d8a24a}}
+ .card.picked{{outline:3px solid #4a9fd8;outline-offset:-3px}}
+ .sel{{position:absolute;top:9px;left:9px;width:22px;height:22px;cursor:pointer;z-index:3;accent-color:#4a9fd8}}
+ .thumb{{width:100%;aspect-ratio:16/9;object-fit:cover;background:#000;display:block;cursor:pointer}}
+ .meta{{padding:9px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px}}
+ .id{{font-family:Consolas,monospace;font-size:12px}}
+ .badge{{color:#d8a24a;font-size:11px;font-weight:600}}
+ .acts{{display:flex;gap:6px;padding:0 11px 11px}}
+ .acts form{{margin:0;flex:1}}
+ .acts button{{width:100%}}
+ .del{{background:#3a2626;border-color:#5a3030}} .del:hover{{background:#4a2c2c}}
+ label.chk{{font-size:13px;color:#cfcfd4;display:flex;align-items:center;gap:6px}}
+ .selbar{{position:fixed;bottom:0;left:0;right:0;background:#1d1d20;border-top:1px solid #3a3a42;
+   padding:12px 20px;display:none;align-items:center;gap:12px;z-index:30}}
+ #selcount{{font-size:14px;font-weight:600}}
+ .selbar .del{{font-weight:600}}
+ body.hassel{{padding-bottom:64px}}
+</style></head><body>
+<header>
+ <h1>Frame TV Gallery</h1>
+ <span class="muted">{count} items{scopenote} &middot; current: {current}</span>
+ <a class="btn" href="{toggle_url}">{toggle_label}</a>
+ <a class="btn" href="{refresh_url}">Refresh</a>
+ <form class="up" method="post" action="{upload_url}" enctype="multipart/form-data">
+   <input type="file" name="image" accept="image/*" required>
+   <label class="chk"><input type="checkbox" name="fit" value="1" checked> Fit to 4K</label>
+   <input type="submit" value="Upload to TV">
+ </form>
+</header>
+<div class="grid">{cards}</div>
+{suffix}
+</body></html>"""
+
+CARD = """<div class="card {cur}" data-cid="{cid}">
+ <input type="checkbox" class="sel" value="{cid}" onclick="event.stopPropagation()" onchange="updateBar()">
+ <img class="thumb" loading="lazy" src="{thumb}" alt="{cid}" onclick="toggleCard(this)">
+ <div class="meta"><span class="id">{cid}</span>{badge}</div>
+ <div class="acts">
+   <form method="post" action="{show}"><button>Display</button></form>
+ </div>
+</div>"""
+
+SUFFIX = """
+<div id="selbar" class="selbar">
+ <span id="selcount">0 selected</span>
+ <button type="button" onclick="selectAll()">Select all</button>
+ <button type="button" onclick="clearSel()">Clear</button>
+ <button type="button" onclick="downloadSel()" style="margin-left:auto" title="Downloads the TV's 384x216 thumbnails, not full-res originals">Download (thumbs)</button>
+ <form method="post" action="/delete_bulk" onsubmit="return submitBulk()" style="margin:0">
+   <input type="hidden" name="ids" id="bulkids">
+   <button class="del">Delete selected</button>
+ </form>
+</div>
+<script>
+function toggleCard(img){
+  const cb = img.closest('.card').querySelector('.sel');
+  cb.checked = !cb.checked; updateBar();
+}
+function updateBar(){
+  const sel = document.querySelectorAll('.sel:checked');
+  document.querySelectorAll('.card').forEach(c =>
+    c.classList.toggle('picked', c.querySelector('.sel').checked));
+  document.getElementById('selcount').textContent = sel.length + ' selected';
+  const show = sel.length > 0;
+  document.getElementById('selbar').style.display = show ? 'flex' : 'none';
+  document.body.classList.toggle('hassel', show);
+}
+function selectAll(){
+  document.querySelectorAll('.sel').forEach(c => c.checked = true); updateBar();
+}
+function clearSel(){
+  document.querySelectorAll('.sel:checked').forEach(c => c.checked = false); updateBar();
+}
+function downloadSel(){
+  const ids = [...document.querySelectorAll('.sel:checked')].map(c => c.value);
+  if(!ids.length) return;
+  window.location = '/download_bulk?ids=' + ids.join(',');
+}
+function submitBulk(){
+  const ids = [...document.querySelectorAll('.sel:checked')].map(c => c.value);
+  if(!ids.length) return false;
+  if(!confirm('Delete ' + ids.length + ' image(s) from the TV? This cannot be undone.')) return false;
+  document.getElementById('bulkids').value = ids.join(',');
+  return true;
+}
+</script>"""
+
+
+@app.route("/")
+def index():
+    show_all = request.args.get("all") == "1"
+    with tv_lock:
+        a = art()
+        items = a.available()
+        current = a.get_current().get("content_id", "")
+    # the TV lists an item once per group it's in; keep one row per content_id
+    seen, uniq = set(), []
+    for i in items:
+        cid = i.get("content_id")
+        if cid in seen:
+            continue
+        seen.add(cid)
+        uniq.append(i)
+    items = uniq
+    if not show_all:
+        items = [i for i in items
+                 if (i.get("content_id") or "").startswith(USER_PREFIX)]
+    items.sort(key=lambda i: i.get("image_date", ""), reverse=True)
+
+    cards = []
+    for i in items:
+        cid = i.get("content_id")
+        is_cur = cid == current
+        cards.append(CARD.format(
+            cur="cur" if is_cur else "",
+            thumb=url_for("thumb", cid=cid),
+            cid=cid,
+            badge='<span class="badge">ON SCREEN</span>' if is_cur else "",
+            show=url_for("show", cid=cid),
+        ))
+    return PAGE.format(
+        suffix=SUFFIX,
+        count=len(items),
+        scopenote="" if show_all else " (your uploads)",
+        current=current or "-",
+        toggle_url=url_for("index", all=None if show_all else 1),
+        toggle_label="Show only my uploads" if show_all else "Show all (incl. Art Store)",
+        refresh_url=url_for("index", all=1 if show_all else None),
+        upload_url=url_for("upload"),
+        cards="".join(cards) or '<p class="muted" style="padding:20px">No items.</p>',
+    )
+
+
+def thumb_bytes(cid):
+    """Return the TV's 384x216 thumbnail for cid, caching it on disk."""
+    path = os.path.join(CACHE_DIR, f"{cid}.jpg")
+    if not os.path.exists(path):
+        with tv_lock:
+            result = art().get_thumbnail_list([cid])
+        with open(path, "wb") as f:
+            f.write(next(iter(result.values())))
+    with open(path, "rb") as f:
+        return f.read()
+
+
+@app.route("/thumb/<cid>")
+def thumb(cid):
+    try:
+        data = thumb_bytes(cid)
+    except Exception:
+        abort(404)
+    return Response(data, mimetype="image/jpeg")
+
+
+@app.route("/download_bulk")
+def download_bulk():
+    ids = [x for x in request.args.get("ids", "").split(",") if x]
+    if not ids:
+        return redirect(url_for("index"))
+    if len(ids) == 1:
+        try:
+            data = thumb_bytes(ids[0])
+        except Exception:
+            abort(404)
+        return send_file(io.BytesIO(data), mimetype="image/jpeg",
+                         as_attachment=True, download_name=f"{ids[0]}.jpg")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        for cid in ids:
+            try:
+                z.writestr(f"{cid}.jpg", thumb_bytes(cid))
+            except Exception:
+                pass
+    buf.seek(0)
+    return send_file(buf, mimetype="application/zip",
+                     as_attachment=True, download_name="frame-thumbs.zip")
+
+
+@app.route("/show/<cid>", methods=["POST"])
+def show(cid):
+    with tv_lock:
+        art().select_image(cid, show=True)
+    return redirect(request.referrer or url_for("index"))
+
+
+@app.route("/delete/<cid>", methods=["POST"])
+def delete(cid):
+    with tv_lock:
+        art().delete(cid)
+    cached = os.path.join(CACHE_DIR, f"{cid}.jpg")
+    if os.path.exists(cached):
+        os.remove(cached)
+    return redirect(request.referrer or url_for("index"))
+
+
+@app.route("/delete_bulk", methods=["POST"])
+def delete_bulk():
+    ids = [x for x in request.form.get("ids", "").split(",") if x]
+    if ids:
+        with tv_lock:
+            art().delete_list(ids)
+        for cid in ids:
+            cached = os.path.join(CACHE_DIR, f"{cid}.jpg")
+            if os.path.exists(cached):
+                os.remove(cached)
+    return redirect(request.referrer or url_for("index"))
+
+
+@app.route("/upload", methods=["POST"])
+def upload():
+    f = request.files.get("image")
+    if not f:
+        return redirect(url_for("index"))
+    data = f.read()
+    fit = request.form.get("fit") == "1"
+    if fit:
+        data = fit_4k(data)
+        ftype = "JPEG"
+    else:
+        ftype = "PNG" if f.filename.lower().endswith(".png") else "JPEG"
+    with tv_lock:
+        art().upload(data, file_type=ftype, matte="none")
+    return redirect(url_for("index"))
+
+
+if __name__ == "__main__":
+    print("Frame TV Gallery -> open http://127.0.0.1:5000")
+    app.run(host="127.0.0.1", port=5000, threaded=True)

@@ -1,0 +1,13 @@
+# Personal / local — never commit these
+# token.txt   = your TV's pairing token
+# config.json = your TV's IP address
+# cache/      = downloaded thumbnails of your art
+token.txt
+config.json
+cache/
+*.log
+
+# Python environment
+venv/
+__pycache__/
+*.pyc
