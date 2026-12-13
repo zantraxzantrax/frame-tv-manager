@@ -7,6 +7,7 @@ art stored on the TV; click to display, delete, or upload new images.
 Thumbnails are cached on disk (cache/) so only the first load is slow.
 """
 import io
+import json
 import os
 import threading
 import time
@@ -84,6 +85,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  <span class="muted">{count} items{scopenote} &middot; current: {current}</span>
  <a class="btn" href="{toggle_url}">{toggle_label}</a>
  <a class="btn" href="{refresh_url}">Refresh</a>
+ <button type="button" class="btn" onclick="toggleSettings()">&#9881; Display</button>
  <form id="rotform" class="rot">
    <span class="rotclock" title="Slideshow rotation. Sent to the TV; this firmware won't report it back, so confirm in SmartThings. Close the SmartThings app first, or it can override this.">&#128336;</span>
    <select name="duration" aria-label="Rotation interval">
@@ -111,6 +113,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
 
 CARD = """<div class="card {cur}" data-cid="{cid}">
  <input type="checkbox" class="sel" value="{cid}" onclick="event.stopPropagation()" onchange="updateBar()">
+ <button type="button" class="fav" title="Mark as favourite on the TV" onclick="event.stopPropagation();toggleFav(this,'{cid}')">&#9734;</button>
  <img class="thumb" loading="lazy" src="{thumb}" alt="{cid}" onclick="toggleCard(this)">
  <div class="meta"><span class="id">{cid}</span>{badge}</div>
  <div class="acts">
@@ -132,11 +135,76 @@ SUFFIX = """
   padding:7px 9px;font-size:13px;cursor:pointer}
 .rotclock{font-size:16px}
 #rotmsg{font-size:12px}
+.fav{position:absolute;top:7px;right:9px;z-index:3;background:rgba(20,20,22,.55);color:#d8a24a;
+  border:none;border-radius:6px;font-size:16px;line-height:1;padding:3px 7px;cursor:pointer}
+.fav:hover{background:rgba(20,20,22,.85)}
+.fav.faved{color:#f0c060}
+.selbar select{background:#2d2d33;color:#eaeaea;border:1px solid #3a3a42;border-radius:7px;
+  padding:6px 8px;font-size:12px;cursor:pointer}
+.setpanel{position:fixed;top:0;right:0;bottom:0;width:300px;max-width:85vw;background:#1d1d20;
+  border-left:1px solid #3a3a42;box-shadow:-8px 0 24px rgba(0,0,0,.45);z-index:50;
+  padding:16px 18px;transform:translateX(100%);transition:transform .2s;overflow-y:auto}
+.setpanel.on{transform:translateX(0)}
+.sphead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.spx{background:none;border:none;color:#eaeaea;font-size:20px;cursor:pointer}
+.setpanel .sprow{display:flex;justify-content:space-between;align-items:center;
+  margin:14px 0 4px;font-size:13px}
+.setpanel input[type=range]{width:100%;accent-color:#4a9fd8}
+.setpanel select{width:100%;background:#2d2d33;color:#eaeaea;border:1px solid #3a3a42;
+  border-radius:7px;padding:6px 8px;font-size:13px;margin-top:4px}
+.spval{color:#d8a24a;font-weight:600}
+.sprowchk{margin:14px 0}
+#setmsg{margin-top:10px;font-size:12px;min-height:14px}
 </style>
+<div id="setpanel" class="setpanel">
+ <div class="sphead"><b>Display settings</b><button type="button" class="spx" onclick="toggleSettings()">&times;</button></div>
+ <div class="sprow"><label for="brightness">Brightness</label><span id="brv" class="spval"></span></div>
+ <input type="range" id="brightness" min="0" max="10" step="1">
+ <div class="sprow"><label for="color_temperature">Warmth</label><span id="ctv" class="spval"></span></div>
+ <input type="range" id="color_temperature" min="-5" max="5" step="1">
+ <div class="sprow"><label for="motion_sensitivity">Motion sensitivity</label><span id="msv" class="spval"></span></div>
+ <input type="range" id="motion_sensitivity" min="1" max="3" step="1">
+ <div class="sprow"><label for="motion_timer">Sleep after no motion</label></div>
+ <select id="motion_timer">
+   <option value="off">Off</option><option value="5">5 min</option>
+   <option value="15">15 min</option><option value="30">30 min</option>
+   <option value="60">1 hour</option><option value="120">2 hours</option>
+   <option value="240">4 hours</option>
+ </select>
+ <label class="chk sprowchk"><input type="checkbox" id="brightness_sensor_setting"> Auto-brightness sensor</label>
+ <label class="chk sprowchk"><input type="checkbox" id="artmode"> Art Mode on</label>
+ <div id="setmsg" class="muted"></div>
+ <div class="muted" style="font-size:11px;margin-top:6px">Close SmartThings first &mdash; it can override these.</div>
+</div>
 <div id="selbar" class="selbar">
  <span id="selcount">0 selected</span>
  <button type="button" onclick="selectAll()">Select all</button>
  <button type="button" onclick="clearSel()">Clear</button>
+ <select id="mtype" title="Matte border for selected images">
+   <option value="">Matte&hellip;</option><option value="none">None</option>
+   <option value="modernthin">Modern thin</option><option value="modern">Modern</option>
+   <option value="modernwide">Modern wide</option><option value="flexible">Flexible</option>
+   <option value="shadowbox">Shadowbox</option><option value="panoramic">Panoramic</option>
+   <option value="triptych">Triptych</option><option value="mix">Mix</option>
+   <option value="squares">Squares</option>
+ </select>
+ <select id="mcolor" title="Matte colour">
+   <option value="polar">Polar</option><option value="black">Black</option>
+   <option value="neutral">Neutral</option><option value="antique">Antique</option>
+   <option value="warm">Warm</option><option value="sand">Sand</option>
+   <option value="seafoam">Seafoam</option><option value="sage">Sage</option>
+   <option value="burgandy">Burgundy</option><option value="navy">Navy</option>
+   <option value="apricot">Apricot</option><option value="byzantine">Byzantine</option>
+   <option value="lavender">Lavender</option><option value="redorange">Red-orange</option>
+ </select>
+ <button type="button" onclick="applyMatte()">Set matte</button>
+ <select id="fsel" title="Photo filter for selected images">
+   <option value="">Filter&hellip;</option><option value="None">None</option>
+   <option value="Aqua">Aqua</option><option value="ArtDeco">Art Deco</option>
+   <option value="Ink">Ink</option><option value="Wash">Wash</option>
+   <option value="Pastel">Pastel</option><option value="Feuve">Feuve</option>
+ </select>
+ <button type="button" onclick="applyFilter()">Set filter</button>
  <button type="button" onclick="downloadSel()" style="margin-left:auto" title="Downloads the TV's 384x216 thumbnails, not full-res originals">Download (thumbs)</button>
  <form method="post" action="/delete_bulk" onsubmit="return submitBulk()" style="margin:0">
    <input type="hidden" name="ids" id="bulkids">
@@ -231,6 +299,75 @@ function submitBulk(){
         setTimeout(function(){ msg.textContent = ''; }, 7000); });
   });
 })();
+// ---- Display settings drawer ----
+function toggleSettings(){
+  const p = document.getElementById('setpanel');
+  const show = !p.classList.contains('on');
+  p.classList.toggle('on', show);
+  if(show) loadSettings();
+}
+function loadSettings(){
+  fetch('/settings_data').then(function(r){ return r.json(); }).then(function(s){
+    rng('brightness', s.brightness, 'brv');
+    rng('color_temperature', s.color_temperature, 'ctv');
+    rng('motion_sensitivity', s.motion_sensitivity, 'msv');
+    if(s.motion_timer != null) document.getElementById('motion_timer').value = s.motion_timer;
+    document.getElementById('brightness_sensor_setting').checked = (s.brightness_sensor_setting === 'on');
+    document.getElementById('artmode').checked = (s.artmode === 'on');
+  }).catch(function(){});
+}
+function rng(id, val, lbl){
+  if(val == null) return;
+  document.getElementById(id).value = val;
+  if(lbl) document.getElementById(lbl).textContent = val;
+}
+function artset(item, value){
+  const m = document.getElementById('setmsg'); m.textContent = 'Sending…';
+  const fd = new FormData(); fd.append('item', item); fd.append('value', value);
+  fetch('/artset', {method:'POST', body:fd})
+    .then(function(r){ m.textContent = r.ok ? 'Updated ✓' : 'Failed'; })
+    .catch(function(){ m.textContent = 'Failed'; })
+    .finally(function(){ setTimeout(function(){ m.textContent = ''; }, 4000); });
+}
+['brightness','color_temperature','motion_sensitivity'].forEach(function(id){
+  const lbl = {brightness:'brv', color_temperature:'ctv', motion_sensitivity:'msv'}[id];
+  const el = document.getElementById(id);
+  el.addEventListener('input', function(){ document.getElementById(lbl).textContent = this.value; });
+  el.addEventListener('change', function(){ artset(id, this.value); });
+});
+document.getElementById('motion_timer').addEventListener('change', function(){ artset('motion_timer', this.value); });
+document.getElementById('brightness_sensor_setting').addEventListener('change', function(){ artset('brightness_sensor_setting', this.checked?'on':'off'); });
+document.getElementById('artmode').addEventListener('change', function(){ artset('artmode', this.checked?'on':'off'); });
+// ---- Favourite star ----
+function toggleFav(btn, cid){
+  const on = btn.classList.toggle('faved');
+  btn.innerHTML = on ? '★' : '☆';
+  const fd = new FormData(); fd.append('id', cid); fd.append('status', on?'on':'off');
+  fetch('/favorite', {method:'POST', body:fd}).catch(function(){});
+}
+// ---- Matte / filter on the current selection ----
+function picked(){ return [...document.querySelectorAll('.sel:checked')].map(function(c){ return c.value; }); }
+function applyMatte(){
+  const ids = picked(); if(!ids.length){ alert('Select images first'); return; }
+  const t = document.getElementById('mtype').value; if(!t) return;
+  const c = document.getElementById('mcolor').value;
+  const matte_id = (t === 'none') ? 'none' : (c ? t + '_' + c : t);
+  postIds('/matte', ids, {matte_id: matte_id}, 'Matte set on ');
+}
+function applyFilter(){
+  const ids = picked(); if(!ids.length){ alert('Select images first'); return; }
+  const f = document.getElementById('fsel').value; if(!f) return;
+  postIds('/filter', ids, {filter_id: f}, 'Filter set on ');
+}
+function postIds(url, ids, extra, okmsg){
+  const fd = new FormData(); fd.append('ids', ids.join(','));
+  for(const k in extra) fd.append(k, extra[k]);
+  const c = document.getElementById('selcount');
+  fetch(url, {method:'POST', body:fd}).then(function(r){
+    c.textContent = (r.ok ? okmsg : 'Failed on ') + ids.length;
+    setTimeout(updateBar, 2500);
+  }).catch(function(){ c.textContent = 'Failed'; setTimeout(updateBar, 2500); });
+}
 </script>"""
 
 
@@ -399,6 +536,108 @@ def rotation():
     minutes = ROTATION_MINUTES.get(request.form.get("duration", "off"), 0)
     shuffle = request.form.get("shuffle") == "1"
     send_rotation(minutes, shuffle)
+    return ("", 204)
+
+
+# --- Art Mode display settings -------------------------------------------
+# request name for each setting item; most are "set_<item>" but art mode differs
+ART_SET_REQUEST = {
+    "brightness": "set_brightness",
+    "color_temperature": "set_color_temperature",
+    "motion_sensitivity": "set_motion_sensitivity",
+    "motion_timer": "set_motion_timer",
+    "brightness_sensor_setting": "set_brightness_sensor_setting",
+    "artmode": "set_artmode_status",
+}
+MATTE_TYPES = ["none", "modernthin", "modern", "modernwide", "flexible",
+               "shadowbox", "panoramic", "triptych", "mix", "squares"]
+MATTE_COLORS = ["black", "neutral", "antique", "warm", "polar", "sand",
+                "seafoam", "sage", "burgandy", "navy", "apricot", "byzantine",
+                "lavender", "redorange"]
+PHOTO_FILTERS = ["None", "Aqua", "ArtDeco", "Ink", "Wash", "Pastel", "Feuve"]
+
+
+def _fire(req, **params):
+    """Send one art request fire-and-forget (no ack on this firmware)."""
+    with tv_lock:
+        art()._send_art_request({"request": req, **params}, wait_for_event=None)
+
+
+def _fire_each(req, ids, **params):
+    """Send the same request for each content_id over one connection."""
+    with tv_lock:
+        a = art()
+        for cid in ids:
+            a._send_art_request({"request": req, "content_id": cid, **params},
+                                wait_for_event=None)
+
+
+def read_artmode_settings():
+    """Current Art Mode settings as {item: {value,min,max,...}} (reads work)."""
+    with tv_lock:
+        raw = art().get_artmode_settings()
+    items = raw.get("data") if isinstance(raw, dict) else raw
+    if isinstance(items, str):
+        items = json.loads(items)
+    return {it.get("item"): it for it in (items or [])}
+
+
+@app.route("/settings_data")
+def settings_data():
+    out = {}
+    try:
+        s = read_artmode_settings()
+        for k in ("brightness", "color_temperature", "motion_sensitivity",
+                  "motion_timer", "brightness_sensor_setting"):
+            out[k] = (s.get(k) or {}).get("value")
+    except Exception as e:
+        print(f"[settings] read failed: {e}", flush=True)
+    try:
+        with tv_lock:
+            out["artmode"] = art().get_artmode()
+    except Exception:
+        out["artmode"] = None
+    return out
+
+
+@app.route("/artset", methods=["POST"])
+def artset():
+    item = request.form.get("item", "")
+    value = request.form.get("value", "")
+    req = ART_SET_REQUEST.get(item)
+    if not req:
+        abort(400)
+    try:
+        _fire(req, value=str(value))
+    except Exception as e:
+        print(f"[artset] {item} failed: {e}", flush=True)
+    return ("", 204)
+
+
+@app.route("/matte", methods=["POST"])
+def matte():
+    ids = [x for x in request.form.get("ids", "").split(",") if x]
+    matte_id = request.form.get("matte_id", "none")
+    if ids:
+        _fire_each("change_matte", ids, matte_id=matte_id)
+    return ("", 204)
+
+
+@app.route("/filter", methods=["POST"])
+def photo_filter():
+    ids = [x for x in request.form.get("ids", "").split(",") if x]
+    filter_id = request.form.get("filter_id", "None")
+    if ids:
+        _fire_each("set_photo_filter", ids, filter_id=filter_id)
+    return ("", 204)
+
+
+@app.route("/favorite", methods=["POST"])
+def favorite():
+    cid = request.form.get("id", "")
+    status = "on" if request.form.get("status", "on") == "on" else "off"
+    if cid:
+        _fire("change_favorite", content_id=cid, status=status)
     return ("", 204)
 
 
