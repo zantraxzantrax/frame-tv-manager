@@ -84,7 +84,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  <span class="muted">{count} items{scopenote} &middot; current: {current}</span>
  <a class="btn" href="{toggle_url}">{toggle_label}</a>
  <a class="btn" href="{refresh_url}">Refresh</a>
- <form class="up" method="post" action="{upload_url}" enctype="multipart/form-data">
+ <form id="upform" class="up" method="post" action="{upload_url}" enctype="multipart/form-data">
    <input type="file" name="image" accept="image/*" required>
    <label class="chk"><input type="checkbox" name="fit" value="1" checked> Fit to 4K</label>
    <input type="submit" value="Upload to TV">
@@ -104,6 +104,15 @@ CARD = """<div class="card {cur}" data-cid="{cid}">
 </div>"""
 
 SUFFIX = """
+<div id="pbwrap"><div id="pbar"></div></div>
+<style>
+#pbwrap{position:fixed;top:0;left:0;right:0;height:4px;background:transparent;z-index:40;
+  opacity:0;transition:opacity .2s}
+#pbwrap.on{opacity:1;background:#2c2c31}
+#pbar{height:100%;width:0;background:#4a9fd8;transition:width .15s ease}
+#pbwrap.tv #pbar{width:100%;animation:pbpulse 1.1s ease-in-out infinite}
+@keyframes pbpulse{0%,100%{opacity:.35}50%{opacity:1}}
+</style>
 <div id="selbar" class="selbar">
  <span id="selcount">0 selected</span>
  <button type="button" onclick="selectAll()">Select all</button>
@@ -146,6 +155,46 @@ function submitBulk(){
   document.getElementById('bulkids').value = ids.join(',');
   return true;
 }
+// AJAX upload with a progress bar: real % while the file reaches the server,
+// then a pulsing bar while the server pushes it to the TV.
+(function(){
+  const form = document.getElementById('upform');
+  if(!form) return;
+  const wrap = document.getElementById('pbwrap');
+  const bar = document.getElementById('pbar');
+  form.addEventListener('submit', function(e){
+    const file = form.querySelector('input[type=file]');
+    if(!file || !file.files.length) return;      // nothing picked: let it be
+    e.preventDefault();
+    const btn = form.querySelector('input[type=submit]');
+    const orig = btn.value;
+    btn.disabled = true;
+    wrap.classList.add('on'); wrap.classList.remove('tv'); bar.style.width = '0';
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', form.action, true);
+    xhr.upload.onprogress = function(ev){
+      if(ev.lengthComputable){
+        const pct = Math.round(ev.loaded / ev.total * 100);
+        bar.style.width = pct + '%';
+        btn.value = 'Uploading ' + pct + '%';
+      }
+    };
+    xhr.upload.onload = function(){            // bytes delivered; TV push begins
+      wrap.classList.add('tv');
+      btn.value = 'Sending to TV…';
+    };
+    xhr.onload = function(){
+      if(xhr.status >= 200 && xhr.status < 400){ window.location = '/'; }
+      else { fail('Upload failed (' + xhr.status + ')'); }
+    };
+    xhr.onerror = function(){ fail('Upload failed (network error)'); };
+    function fail(msg){
+      wrap.classList.remove('on','tv'); btn.disabled = false; btn.value = orig;
+      alert(msg);
+    }
+    xhr.send(new FormData(form));
+  });
+})();
 </script>"""
 
 
