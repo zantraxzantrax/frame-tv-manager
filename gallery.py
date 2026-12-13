@@ -84,6 +84,21 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  <span class="muted">{count} items{scopenote} &middot; current: {current}</span>
  <a class="btn" href="{toggle_url}">{toggle_label}</a>
  <a class="btn" href="{refresh_url}">Refresh</a>
+ <form id="rotform" class="rot">
+   <span class="rotclock" title="Slideshow rotation. Sent to the TV; this firmware won't report it back, so confirm in SmartThings. Close the SmartThings app first, or it can override this.">&#128336;</span>
+   <select name="duration" aria-label="Rotation interval">
+     <option value="off">Rotation: Off</option>
+     <option value="3m">Every 3 min</option>
+     <option value="15m">Every 15 min</option>
+     <option value="1h">Every hour</option>
+     <option value="12h">Every 12 hours</option>
+     <option value="1d">Every day</option>
+     <option value="7d">Every 7 days</option>
+   </select>
+   <label class="chk"><input type="checkbox" name="shuffle" value="1" checked> Shuffle</label>
+   <button type="submit">Apply</button>
+   <span id="rotmsg" class="muted"></span>
+ </form>
  <form id="upform" class="up" method="post" action="{upload_url}" enctype="multipart/form-data">
    <input type="file" name="image" accept="image/*" required>
    <label class="chk"><input type="checkbox" name="fit" value="1" checked> Fit to 4K</label>
@@ -112,6 +127,11 @@ SUFFIX = """
 #pbar{height:100%;width:0;background:#4a9fd8;transition:width .15s ease}
 #pbwrap.tv #pbar{width:100%;animation:pbpulse 1.1s ease-in-out infinite}
 @keyframes pbpulse{0%,100%{opacity:.35}50%{opacity:1}}
+.rot{display:flex;align-items:center;gap:8px}
+.rot select{background:#2d2d33;color:#eaeaea;border:1px solid #3a3a42;border-radius:7px;
+  padding:7px 9px;font-size:13px;cursor:pointer}
+.rotclock{font-size:16px}
+#rotmsg{font-size:12px}
 </style>
 <div id="selbar" class="selbar">
  <span id="selcount">0 selected</span>
@@ -193,6 +213,22 @@ function submitBulk(){
       alert(msg);
     }
     xhr.send(new FormData(form));
+  });
+})();
+// Slideshow rotation: fire-and-forget to the TV, then a brief confirmation.
+(function(){
+  const form = document.getElementById('rotform');
+  if(!form) return;
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    const msg = document.getElementById('rotmsg');
+    const btn = form.querySelector('button');
+    btn.disabled = true; msg.textContent = 'Sending…';
+    fetch('/rotation', {method:'POST', body:new FormData(form)})
+      .then(function(r){ msg.textContent = r.ok ? 'Sent ✓ — verify in SmartThings' : 'Failed'; })
+      .catch(function(){ msg.textContent = 'Failed'; })
+      .finally(function(){ btn.disabled = false;
+        setTimeout(function(){ msg.textContent = ''; }, 7000); });
   });
 })();
 </script>"""
@@ -333,6 +369,37 @@ def upload():
     with tv_lock:
         art().upload(data, file_type=ftype, matte="none")
     return redirect(url_for("index"))
+
+
+ROTATION_MINUTES = {"off": 0, "3m": 3, "15m": 15, "1h": 60,
+                    "12h": 720, "1d": 1440, "7d": 10080}
+ROTATION_CATEGORY = "MY-C0002"  # "My Pictures" — what SmartThings' clock icon drives
+
+
+def send_rotation(minutes, shuffle):
+    """Fire-and-forget the slideshow rotation setting. This 2024 firmware
+    sends no acknowledgement and won't report it back, so we send without
+    waiting for a reply (otherwise the call hangs forever)."""
+    value = "off" if minutes <= 0 else str(minutes)
+    stype = "shuffleslideshow" if shuffle else "slideshow"
+    with tv_lock:
+        a = art()
+        for req in ("set_auto_rotation_status", "set_slideshow_status"):
+            try:
+                a._send_art_request(
+                    {"request": req, "value": value,
+                     "category_id": ROTATION_CATEGORY, "type": stype},
+                    wait_for_event=None)
+            except Exception as e:
+                print(f"[rotation] {req} send failed: {e}", flush=True)
+
+
+@app.route("/rotation", methods=["POST"])
+def rotation():
+    minutes = ROTATION_MINUTES.get(request.form.get("duration", "off"), 0)
+    shuffle = request.form.get("shuffle") == "1"
+    send_rotation(minutes, shuffle)
+    return ("", 204)
 
 
 def prewarm_cache():
