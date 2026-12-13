@@ -85,6 +85,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  <span class="muted">{count} items{scopenote} &middot; current: {current}</span>
  <a class="btn" href="{toggle_url}">{toggle_label}</a>
  <a class="btn" href="{refresh_url}">Refresh</a>
+ <button type="button" class="btn" onclick="selectAll()">Select all</button>
  <button type="button" class="btn" onclick="toggleSettings()">&#9881; Display</button>
  <form id="rotform" class="rot">
    <span class="rotclock" title="Slideshow rotation. Sent to the TV; this firmware won't report it back, so confirm in SmartThings. Close the SmartThings app first, or it can override this.">&#128336;</span>
@@ -614,12 +615,26 @@ def artset():
     return ("", 204)
 
 
+def _valid_matte(matte_id):
+    """Accept 'none', a bare type, or 'type_color'."""
+    if matte_id == "none" or matte_id in MATTE_TYPES:
+        return True
+    parts = matte_id.rsplit("_", 1)
+    return (len(parts) == 2 and parts[0] in MATTE_TYPES
+            and parts[1] in MATTE_COLORS)
+
+
 @app.route("/matte", methods=["POST"])
 def matte():
     ids = [x for x in request.form.get("ids", "").split(",") if x]
     matte_id = request.form.get("matte_id", "none")
+    if not _valid_matte(matte_id):
+        abort(400)
     if ids:
-        _fire_each("change_matte", ids, matte_id=matte_id)
+        try:
+            _fire_each("change_matte", ids, matte_id=matte_id)
+        except Exception as e:
+            print(f"[matte] failed: {e}", flush=True)
     return ("", 204)
 
 
@@ -627,8 +642,13 @@ def matte():
 def photo_filter():
     ids = [x for x in request.form.get("ids", "").split(",") if x]
     filter_id = request.form.get("filter_id", "None")
+    if filter_id not in PHOTO_FILTERS:
+        abort(400)
     if ids:
-        _fire_each("set_photo_filter", ids, filter_id=filter_id)
+        try:
+            _fire_each("set_photo_filter", ids, filter_id=filter_id)
+        except Exception as e:
+            print(f"[filter] failed: {e}", flush=True)
     return ("", 204)
 
 
@@ -637,7 +657,10 @@ def favorite():
     cid = request.form.get("id", "")
     status = "on" if request.form.get("status", "on") == "on" else "off"
     if cid:
-        _fire("change_favorite", content_id=cid, status=status)
+        try:
+            _fire("change_favorite", content_id=cid, status=status)
+        except Exception as e:
+            print(f"[favorite] failed: {e}", flush=True)
     return ("", 204)
 
 
