@@ -96,6 +96,41 @@ venv\Scripts\python frame.py <command>
 Run the gallery on an always-on box (home server, NAS, etc.) and reach it from
 any browser on your network.
 
+### Quick start with the prebuilt image (no build)
+
+A multi-arch image (amd64/arm64) is published to GitHub Container Registry.
+Create a `docker-compose.yml`:
+
+```yaml
+services:
+  frame-tv-manager:
+    image: ghcr.io/zantraxzantrax/frame-tv-manager:latest
+    container_name: frame-tv-manager
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      - FRAME_TV_HOST=192.168.1.50   # your TV's IP
+      - GALLERY_BIND=0.0.0.0
+    volumes:
+      - ./data:/data
+```
+
+```bash
+docker compose up -d
+```
+
+Or as a one-liner:
+
+```bash
+docker run -d --name frame-tv-manager -p 5000:5000 \
+  -e FRAME_TV_HOST=192.168.1.50 -e GALLERY_BIND=0.0.0.0 \
+  -v "$(pwd)/data:/data" --restart unless-stopped \
+  ghcr.io/zantraxzantrax/frame-tv-manager:latest
+```
+
+### Or build from source
+
 1. Clone on the server and set your TV's IP:
    ```bash
    git clone https://github.com/zantraxzantrax/frame-tv-manager.git
