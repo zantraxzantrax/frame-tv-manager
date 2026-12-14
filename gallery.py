@@ -140,6 +140,12 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
      <option value="apricot">Apricot</option><option value="byzantine">Byzantine</option>
      <option value="lavender">Lavender</option><option value="redorange">Red-orange</option>
    </select>
+   <select name="filter" id="upfilter" title="Photo filter applied to new uploads (remembered on this device)">
+     <option value="None">No filter</option>
+     <option value="Aqua">Aqua</option><option value="ArtDeco">Art Deco</option>
+     <option value="Ink">Ink</option><option value="Wash">Wash</option>
+     <option value="Pastel">Pastel</option><option value="Feuve">Feuve</option>
+   </select>
    <label class="chk"><input type="checkbox" name="fit" value="1" checked> Fit to 4K</label>
    <input type="submit" value="Upload to TV">
  </form>
@@ -251,6 +257,7 @@ SUFFIX = """
    <option value="Pastel">Pastel</option><option value="Feuve">Feuve</option>
  </select>
  <button type="button" onclick="applyFilter()">Set filter</button>
+ <button type="button" onclick="setUploadDefault()" title="Use the matte + filter chosen here as the default for new uploads on this device">Set as upload default</button>
  <button type="button" onclick="downloadSel()" style="margin-left:auto" title="Downloads the TV's 384x216 thumbnails, not full-res originals">Download (thumbs)</button>
  <form method="post" action="/delete_bulk" onsubmit="return submitBulk()" style="margin:0">
    <input type="hidden" name="ids" id="bulkids">
@@ -321,6 +328,7 @@ function submitBulk(){
       if(fit) fd.append('fit', '1');
       fd.append('matte', document.getElementById('upmatte').value);
       fd.append('mattecolor', document.getElementById('upcolor').value);
+      fd.append('filter', document.getElementById('upfilter').value);
       fd.append('ajax', '1');
       const xhr = new XMLHttpRequest();
       xhr.open('POST', form.action, true);
@@ -343,17 +351,24 @@ function submitBulk(){
     next();
   });
 })();
-// Remember the upload matte choice on this device (sticky default).
+// Remember the upload matte/filter choices on this device (sticky defaults).
+function syncUpColor(){
+  const mt = document.getElementById('upmatte');
+  const mc = document.getElementById('upcolor');
+  if(mt && mc) mc.style.display = (mt.value === 'none') ? 'none' : '';
+}
 (function(){
   const mt = document.getElementById('upmatte');
   const mc = document.getElementById('upcolor');
-  if(!mt || !mc) return;
+  const mf = document.getElementById('upfilter');
+  if(!mt || !mc || !mf) return;
   mt.value = localStorage.getItem('upmatte') || 'modernthin';
   mc.value = localStorage.getItem('upcolor') || 'polar';
-  function sync(){ mc.style.display = (mt.value === 'none') ? 'none' : ''; }
-  mt.addEventListener('change', function(){ localStorage.setItem('upmatte', mt.value); sync(); });
+  mf.value = localStorage.getItem('upfilter') || 'None';
+  mt.addEventListener('change', function(){ localStorage.setItem('upmatte', mt.value); syncUpColor(); });
   mc.addEventListener('change', function(){ localStorage.setItem('upcolor', mc.value); });
-  sync();
+  mf.addEventListener('change', function(){ localStorage.setItem('upfilter', mf.value); });
+  syncUpColor();
 })();
 // Slideshow rotation: fire-and-forget to the TV, then a brief confirmation.
 (function(){
@@ -430,6 +445,34 @@ function applyFilter(){
   const ids = picked(); if(!ids.length){ alert('Select images first'); return; }
   const f = document.getElementById('fsel').value; if(!f) return;
   postIds('/filter', ids, {filter_id: f}, 'Filter set on ');
+}
+// Copy the matte + filter chosen in the selection bar up to the upload
+// defaults (top bar), and remember them on this device.
+function setUploadDefault(){
+  const mt = document.getElementById('mtype').value;
+  const mc = document.getElementById('mcolor').value;
+  const f  = document.getElementById('fsel').value;
+  const changed = [];
+  if(mt){
+    document.getElementById('upmatte').value = mt;
+    localStorage.setItem('upmatte', mt);
+    if(mt !== 'none'){
+      document.getElementById('upcolor').value = mc;
+      localStorage.setItem('upcolor', mc);
+    }
+    changed.push('matte');
+  }
+  if(f){
+    document.getElementById('upfilter').value = f;
+    localStorage.setItem('upfilter', f);
+    changed.push('filter');
+  }
+  syncUpColor();
+  const c = document.getElementById('selcount');
+  c.textContent = changed.length
+    ? ('Upload default set: ' + changed.join(' + '))
+    : 'Pick a matte or filter above first';
+  setTimeout(updateBar, 2500);
 }
 function postIds(url, ids, extra, okmsg){
   const fd = new FormData(); fd.append('ids', ids.join(','));
@@ -584,9 +627,21 @@ def upload():
         matte_id = f"{mtype}_{mcolor}" if mcolor in MATTE_COLORS else mtype
     else:
         matte_id = "none"
+    # Default photo filter (the UI remembers the last choice). upload() can't
+    # take a filter, so apply it to the new image right after.
+    filt = request.form.get("filter", "None")
     with tv_lock:
-        new_cid = art().upload(data, file_type=ftype, matte=matte_id,
-                               portrait_matte=matte_id)
+        a = art()
+        new_cid = a.upload(data, file_type=ftype, matte=matte_id,
+                           portrait_matte=matte_id)
+        if new_cid and filt in PHOTO_FILTERS and filt != "None":
+            try:
+                a._send_art_request(
+                    {"request": "set_photo_filter", "content_id": new_cid,
+                     "filter_id": filt}, wait_for_event=None)
+            except Exception as e:
+                print(f"[upload] filter {filt} failed for {new_cid}: {e}",
+                      flush=True)
     # Warm the new thumbnail into the cache now, so when the page reloads it
     # loads instantly instead of being fetched from the TV one-at-a-time.
     if new_cid:
