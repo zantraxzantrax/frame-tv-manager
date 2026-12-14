@@ -517,7 +517,14 @@ def upload():
     else:
         ftype = "PNG" if f.filename.lower().endswith(".png") else "JPEG"
     with tv_lock:
-        art().upload(data, file_type=ftype, matte="none")
+        new_cid = art().upload(data, file_type=ftype, matte="none")
+    # Warm the new thumbnail into the cache now, so when the page reloads it
+    # loads instantly instead of being fetched from the TV one-at-a-time.
+    if new_cid:
+        try:
+            thumb_bytes(new_cid)
+        except Exception as e:
+            print(f"[upload] thumb warm failed for {new_cid}: {e}", flush=True)
     if request.form.get("ajax") == "1":
         return ("", 204)
     return redirect(url_for("index"))
