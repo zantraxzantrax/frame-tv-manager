@@ -83,10 +83,15 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  .mt{{font-size:10px;color:#8a8a92;text-transform:capitalize}}
  .up select{{background:#2d2d33;color:#eaeaea;border:1px solid #3a3a42;border-radius:7px;
    padding:7px 9px;font-size:13px;cursor:pointer}}
+ .hdrtoggle{{display:none}}
+ .hdrctl{{display:contents}}
  @media (max-width:640px){{
    header{{padding:10px 12px;gap:9px}}
    h1{{font-size:16px;width:100%}}
    .muted{{width:100%}}
+   .hdrtoggle{{display:inline-block;width:100%;text-align:left;font-weight:600}}
+   .hdrctl{{display:flex;flex-wrap:wrap;gap:9px;width:100%}}
+   .hdrctl.collapsed{{display:none}}
    form.up,form.rot{{margin-left:0;width:100%}}
    form.up input[type=file]{{max-width:60%}}
    .up select{{flex:1 1 auto}}
@@ -98,6 +103,8 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <header>
  <h1>Frame TV Gallery</h1>
  <span class="muted">{count} items{scopenote} &middot; current: {current}</span>
+ <button type="button" id="hdrtoggle" class="hdrtoggle btn" onclick="toggleHdr()">Controls &#9662;</button>
+ <div id="hdrctl" class="hdrctl">
  <a class="btn" href="{toggle_url}">{toggle_label}</a>
  <a class="btn" href="{refresh_url}">Refresh</a>
  <button type="button" class="btn" onclick="selectAll()">Select all</button>
@@ -149,6 +156,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
    <label class="chk"><input type="checkbox" name="fit" value="1" checked> Fit to 4K</label>
    <input type="submit" value="Upload to TV">
  </form>
+ </div>
 </header>
 <div class="grid">{cards}</div>
 {suffix}
@@ -198,10 +206,15 @@ SUFFIX = """
 .spval{color:#d8a24a;font-weight:600}
 .sprowchk{margin:14px 0}
 #setmsg{margin-top:10px;font-size:12px;min-height:14px}
+.selbar-toggle{display:none}
+.selbarctl{display:contents}
 @media (max-width:640px){
-  .selbar{flex-wrap:wrap;gap:8px;max-height:48vh;overflow-y:auto;padding:10px 12px}
+  .selbar{flex-wrap:wrap;gap:8px;max-height:60vh;overflow-y:auto;padding:10px 12px}
   .selbar select,.selbar button{flex:1 1 40%;min-width:120px;padding:10px 8px;font-size:13px}
-  #selcount{flex-basis:100%}
+  #selcount{flex:1 1 auto}
+  .selbar .selbar-toggle{display:inline-block;flex:0 0 auto;min-width:0;font-weight:600}
+  .selbarctl{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+  .selbarctl.collapsed{display:none}
   .selbar form{flex:1 1 100%}
   .selbar .del{width:100%}
   .setpanel{width:92vw}
@@ -230,6 +243,8 @@ SUFFIX = """
 </div>
 <div id="selbar" class="selbar">
  <span id="selcount">0 selected</span>
+ <button type="button" class="selbar-toggle" onclick="toggleSelbar()">Options &#9652;</button>
+ <div id="selbarctl" class="selbarctl">
  <button type="button" onclick="selectAll()">Select all</button>
  <button type="button" onclick="clearSel()">Clear</button>
  <select id="mtype" title="Matte border for selected images">
@@ -259,6 +274,7 @@ SUFFIX = """
  <button type="button" onclick="applyFilter()">Set filter</button>
  <button type="button" onclick="setUploadDefault()" title="Use the matte + filter chosen here as the default for new uploads on this device">Set as upload default</button>
  <button type="button" onclick="downloadSel()" style="margin-left:auto" title="Downloads the TV's 384x216 thumbnails, not full-res originals">Download (thumbs)</button>
+ </div>
  <form method="post" action="/delete_bulk" onsubmit="return submitBulk()" style="margin:0">
    <input type="hidden" name="ids" id="bulkids">
    <button class="del">Delete selected</button>
@@ -483,6 +499,34 @@ function postIds(url, ids, extra, okmsg){
     setTimeout(updateBar, 2500);
   }).catch(function(){ c.textContent = 'Failed'; setTimeout(updateBar, 2500); });
 }
+// ---- Collapsible control bars (mobile) ----
+function setToggle(btn, label, hidden){
+  if(btn) btn.innerHTML = label + ' ' + (hidden ? '&#9662;' : '&#9652;');
+}
+function toggleHdr(){
+  const c = document.getElementById('hdrctl'); if(!c) return;
+  const hidden = c.classList.toggle('collapsed');
+  setToggle(document.getElementById('hdrtoggle'), 'Controls', hidden);
+  localStorage.setItem('hdrcollapsed', hidden ? '1' : '0');
+}
+function toggleSelbar(){
+  const c = document.getElementById('selbarctl'); if(!c) return;
+  const hidden = c.classList.toggle('collapsed');
+  setToggle(document.querySelector('.selbar-toggle'), 'Options', hidden);
+  localStorage.setItem('selbarcollapsed', hidden ? '1' : '0');
+}
+(function(){
+  const hc = document.getElementById('hdrctl');
+  if(hc){
+    if(localStorage.getItem('hdrcollapsed') === '1') hc.classList.add('collapsed');
+    setToggle(document.getElementById('hdrtoggle'), 'Controls', hc.classList.contains('collapsed'));
+  }
+  const sc = document.getElementById('selbarctl');
+  if(sc){
+    if(localStorage.getItem('selbarcollapsed') === '1') sc.classList.add('collapsed');
+    setToggle(document.querySelector('.selbar-toggle'), 'Options', sc.classList.contains('collapsed'));
+  }
+})();
 </script>"""
 
 
