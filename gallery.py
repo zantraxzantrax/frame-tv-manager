@@ -49,6 +49,7 @@ def fit_4k(data):
 
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Frame TV Gallery</title>
 <style>
  body{{background:#141416;color:#eaeaea;font-family:Segoe UI,system-ui,sans-serif;margin:0}}
@@ -79,6 +80,20 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  #selcount{{font-size:14px;font-weight:600}}
  .selbar .del{{font-weight:600}}
  body.hassel{{padding-bottom:64px}}
+ .mt{{font-size:10px;color:#8a8a92;text-transform:capitalize}}
+ .up select{{background:#2d2d33;color:#eaeaea;border:1px solid #3a3a42;border-radius:7px;
+   padding:7px 9px;font-size:13px;cursor:pointer}}
+ @media (max-width:640px){{
+   header{{padding:10px 12px;gap:9px}}
+   h1{{font-size:16px;width:100%}}
+   .muted{{width:100%}}
+   form.up,form.rot{{margin-left:0;width:100%}}
+   form.up input[type=file]{{max-width:60%}}
+   .up select{{flex:1 1 auto}}
+   .grid{{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding:10px}}
+   a.btn,button,input[type=submit],.rot select{{padding:10px 12px;font-size:14px}}
+   .sel{{width:26px;height:26px;top:7px;left:7px}}
+ }}
 </style></head><body>
 <header>
  <h1>Frame TV Gallery</h1>
@@ -104,6 +119,27 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
  </form>
  <form id="upform" class="up" method="post" action="{upload_url}" enctype="multipart/form-data">
    <input type="file" name="image" accept="image/*" multiple required>
+   <select name="matte" id="upmatte" title="Border applied to new uploads (remembered on this device)">
+     <option value="none">No border</option>
+     <option value="modernthin">Modern thin</option>
+     <option value="modern">Modern</option>
+     <option value="modernwide">Modern wide</option>
+     <option value="flexible">Flexible</option>
+     <option value="shadowbox">Shadowbox</option>
+     <option value="panoramic">Panoramic</option>
+     <option value="triptych">Triptych</option>
+     <option value="mix">Mix</option>
+     <option value="squares">Squares</option>
+   </select>
+   <select name="mattecolor" id="upcolor" title="Border colour">
+     <option value="polar">Polar</option><option value="black">Black</option>
+     <option value="neutral">Neutral</option><option value="antique">Antique</option>
+     <option value="warm">Warm</option><option value="sand">Sand</option>
+     <option value="seafoam">Seafoam</option><option value="sage">Sage</option>
+     <option value="burgandy">Burgundy</option><option value="navy">Navy</option>
+     <option value="apricot">Apricot</option><option value="byzantine">Byzantine</option>
+     <option value="lavender">Lavender</option><option value="redorange">Red-orange</option>
+   </select>
    <label class="chk"><input type="checkbox" name="fit" value="1" checked> Fit to 4K</label>
    <input type="submit" value="Upload to TV">
  </form>
@@ -116,7 +152,7 @@ CARD = """<div class="card {cur}" data-cid="{cid}">
  <input type="checkbox" class="sel" value="{cid}" onclick="event.stopPropagation()" onchange="updateBar()">
  <button type="button" class="fav" title="Mark as favourite on the TV" onclick="event.stopPropagation();toggleFav(this,'{cid}')">&#9734;</button>
  <img class="thumb" loading="lazy" src="{thumb}" alt="{cid}" onclick="toggleCard(this)">
- <div class="meta"><span class="id">{cid}</span>{badge}</div>
+ <div class="meta"><span class="id">{cid}</span><span class="mt">{matte}</span>{badge}</div>
  <div class="acts">
    <form method="post" action="{show}"><button>Display</button></form>
  </div>
@@ -156,6 +192,15 @@ SUFFIX = """
 .spval{color:#d8a24a;font-weight:600}
 .sprowchk{margin:14px 0}
 #setmsg{margin-top:10px;font-size:12px;min-height:14px}
+@media (max-width:640px){
+  .selbar{flex-wrap:wrap;gap:8px;max-height:48vh;overflow-y:auto;padding:10px 12px}
+  .selbar select,.selbar button{flex:1 1 40%;min-width:120px;padding:10px 8px;font-size:13px}
+  #selcount{flex-basis:100%}
+  .selbar form{flex:1 1 100%}
+  .selbar .del{width:100%}
+  .setpanel{width:92vw}
+  body.hassel{padding-bottom:0}
+}
 </style>
 <div id="setpanel" class="setpanel">
  <div class="sphead"><b>Display settings</b><button type="button" class="spx" onclick="toggleSettings()">&times;</button></div>
@@ -274,6 +319,8 @@ function submitBulk(){
       const fd = new FormData();
       fd.append('image', files[i]);
       if(fit) fd.append('fit', '1');
+      fd.append('matte', document.getElementById('upmatte').value);
+      fd.append('mattecolor', document.getElementById('upcolor').value);
       fd.append('ajax', '1');
       const xhr = new XMLHttpRequest();
       xhr.open('POST', form.action, true);
@@ -295,6 +342,18 @@ function submitBulk(){
     }
     next();
   });
+})();
+// Remember the upload matte choice on this device (sticky default).
+(function(){
+  const mt = document.getElementById('upmatte');
+  const mc = document.getElementById('upcolor');
+  if(!mt || !mc) return;
+  mt.value = localStorage.getItem('upmatte') || 'modernthin';
+  mc.value = localStorage.getItem('upcolor') || 'polar';
+  function sync(){ mc.style.display = (mt.value === 'none') ? 'none' : ''; }
+  mt.addEventListener('change', function(){ localStorage.setItem('upmatte', mt.value); sync(); });
+  mc.addEventListener('change', function(){ localStorage.setItem('upcolor', mc.value); });
+  sync();
 })();
 // Slideshow rotation: fire-and-forget to the TV, then a brief confirmation.
 (function(){
@@ -409,10 +468,12 @@ def index():
     for i in items:
         cid = i.get("content_id")
         is_cur = cid == current
+        matte = (i.get("matte_id") or "").replace("_", " ") or "no border"
         cards.append(CARD.format(
             cur="cur" if is_cur else "",
             thumb=url_for("thumb", cid=cid),
             cid=cid,
+            matte=matte,
             badge='<span class="badge">ON SCREEN</span>' if is_cur else "",
             show=url_for("show", cid=cid),
         ))
@@ -516,8 +577,16 @@ def upload():
         ftype = "JPEG"
     else:
         ftype = "PNG" if f.filename.lower().endswith(".png") else "JPEG"
+    # Default matte for new uploads (the UI remembers the last choice).
+    mtype = request.form.get("matte", "none")
+    mcolor = request.form.get("mattecolor", "")
+    if mtype in MATTE_TYPES and mtype != "none":
+        matte_id = f"{mtype}_{mcolor}" if mcolor in MATTE_COLORS else mtype
+    else:
+        matte_id = "none"
     with tv_lock:
-        new_cid = art().upload(data, file_type=ftype, matte="none")
+        new_cid = art().upload(data, file_type=ftype, matte=matte_id,
+                               portrait_matte=matte_id)
     # Warm the new thumbnail into the cache now, so when the page reloads it
     # loads instantly instead of being fetched from the TV one-at-a-time.
     if new_cid:
