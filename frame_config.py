@@ -98,9 +98,13 @@ def resolve_host(save=True):
              '{"host": "<ip>"}.')
 
 
+def get_tv(host=None, timeout=30):
+    """Open the base TV API (for device info, MAC, power, shortcuts)."""
+    host = host or resolve_host()
+    return SamsungTVWS(host=host, port=8002, token_file=TOKEN_FILE,
+                       name=APP_NAME, timeout=timeout)
+
+
 def get_art(host=None, timeout=30):
     """Open the Art API on the TV (resolving the host if not given)."""
-    host = host or resolve_host()
-    tv = SamsungTVWS(host=host, port=8002, token_file=TOKEN_FILE,
-                     name=APP_NAME, timeout=timeout)
-    return tv.art()
+    return get_tv(host, timeout).art()

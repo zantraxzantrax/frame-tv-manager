@@ -9,6 +9,7 @@ Thumbnails are cached on disk (cache/) so only the first load is slow.
 import io
 import json
 import os
+import socket
 import threading
 import time
 import zipfile
@@ -17,7 +18,7 @@ from flask import (Flask, Response, abort, redirect, request,
                    send_file, url_for)
 from PIL import Image
 
-from frame_config import DATA_DIR, get_art, resolve_host
+from frame_config import DATA_DIR, get_art, get_tv, resolve_host
 
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 USER_PREFIX = "MY_"  # your uploads; Art Store items use other prefixes (SAM- etc.)
@@ -851,6 +852,261 @@ def favorite():
         except Exception as e:
             print(f"[favorite] failed: {e}", flush=True)
     return ("", 204)
+
+
+# ============================================================================
+# JSON control API  — simple, stable endpoints for Homepage buttons, Home
+# Assistant REST commands, and (later) a voice assistant. Every endpoint takes
+# GET or POST (so a Homepage link and an HA rest_command both work) and returns
+# JSON {"ok": true, ...}. These wrap the same TV calls the web UI uses.
+# ============================================================================
+
+def _ok(**kw):
+    kw.setdefault("ok", True)
+    return kw
+
+
+def _err(msg, code=400):
+    return ({"ok": False, "error": msg}, code)
+
+
+def user_images():
+    """(ordered list of the user's image ids, current content_id) — newest first."""
+    with tv_lock:
+        a = art()
+        items = a.available()
+        current = a.get_current().get("content_id", "")
+    seen, ids = set(), []
+    for i in items:
+        cid = i.get("content_id")
+        if cid and cid not in seen and cid.startswith(USER_PREFIX):
+            seen.add(cid)
+            ids.append((cid, i.get("image_date", "")))
+    # Sort by date, then content_id, so the order is STABLE across calls
+    # (many images share a date, and available() returns them in a varying
+    # order) — otherwise next/previous wouldn't be reversible.
+    ids.sort(key=lambda t: (t[1], t[0]), reverse=True)
+    return [c for c, _ in ids], current
+
+
+def _select(cid):
+    with tv_lock:
+        art().select_image(cid, show=True)
+
+
+# ---- navigation ----------------------------------------------------------
+@app.route("/api")
+def api_index():
+    """List the available control endpoints (handy for setup)."""
+    eps = sorted({str(r) for r in app.url_map.iter_rules()
+                  if str(r).startswith("/api")})
+    return _ok(endpoints=eps)
+
+
+@app.route("/api/current")
+def api_current():
+    _, current = user_images()
+    return _ok(content_id=current)
+
+
+@app.route("/api/list")
+def api_list():
+    ids, current = user_images()
+    return _ok(current=current, count=len(ids), ids=ids)
+
+
+def _step(delta):
+    ids, current = user_images()
+    if not ids:
+        return None
+    idx = (ids.index(current) + delta) % len(ids) if current in ids else 0
+    _select(ids[idx])
+    return ids[idx]
+
+
+@app.route("/api/next", methods=["GET", "POST"])
+def api_next():
+    cid = _step(1)
+    return _ok(content_id=cid) if cid else _err("no images", 404)
+
+
+@app.route("/api/previous", methods=["GET", "POST"])
+def api_previous():
+    cid = _step(-1)
+    return _ok(content_id=cid) if cid else _err("no images", 404)
+
+
+@app.route("/api/show/<cid>", methods=["GET", "POST"])
+def api_show(cid):
+    try:
+        _select(cid)
+    except Exception as e:
+        return _err(str(e), 500)
+    return _ok(content_id=cid)
+
+
+# ---- power / art mode ----------------------------------------------------
+_TV_MAC = None
+
+
+def tv_mac():
+    """The TV's MAC for Wake-on-LAN. Read once while the TV is reachable, or
+    set FRAME_TV_MAC to make power-on work even after a server restart."""
+    global _TV_MAC
+    if _TV_MAC is None:
+        mac = os.environ.get("FRAME_TV_MAC", "")
+        if not mac:
+            try:
+                info = get_tv(HOST, timeout=5).rest_device_info()
+                dev = info.get("device", {}) if isinstance(info, dict) else {}
+                mac = dev.get("wifiMac") or dev.get("mac") or ""
+            except Exception as e:
+                print(f"[power] could not read MAC: {e}", flush=True)
+        _TV_MAC = mac or ""
+    return _TV_MAC
+
+
+def _wol(mac):
+    """Send a Wake-on-LAN magic packet to mac, e.g. 'AA:BB:CC:DD:EE:FF'."""
+    clean = mac.replace(":", "").replace("-", "").strip()
+    if len(clean) != 12:
+        return False
+    packet = b"\xff" * 6 + bytes.fromhex(clean) * 16
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.sendto(packet, ("255.255.255.255", 9))
+    finally:
+        s.close()
+    return True
+
+
+@app.route("/api/power/on", methods=["GET", "POST"])
+def api_power_on():
+    mac = tv_mac()
+    woke = _wol(mac) if mac else False
+    # best-effort, short timeout so a still-booting TV can't hang the app
+    artmode = False
+    try:
+        time.sleep(2)
+        with tv_lock:
+            get_tv(HOST, timeout=5).art()._send_art_request(
+                {"request": "set_artmode_status", "value": "on"},
+                wait_for_event=None)
+        artmode = True
+    except Exception as e:
+        print(f"[power] art-mode request failed (TV may still be waking): {e}",
+              flush=True)
+    return _ok(wol_sent=woke, mac=mac or None, artmode_requested=artmode)
+
+
+@app.route("/api/artmode", methods=["GET", "POST"])
+def api_artmode():
+    on = request.values.get("on", "1") != "0"
+    try:
+        _fire("set_artmode_status", value="on" if on else "off")
+    except Exception as e:
+        return _err(str(e), 500)
+    return _ok(artmode=on)
+
+
+# ---- rotation / play random ---------------------------------------------
+@app.route("/api/rotation", methods=["GET", "POST"])
+def api_rotation():
+    interval = request.values.get("interval",
+                                  request.values.get("duration", "off"))
+    if interval not in ROTATION_MINUTES:
+        return _err("interval must be one of " + ", ".join(ROTATION_MINUTES))
+    shuffle = request.values.get("shuffle", "1") != "0"
+    send_rotation(ROTATION_MINUTES[interval], shuffle)
+    return _ok(interval=interval, shuffle=shuffle)
+
+
+@app.route("/api/random", methods=["GET", "POST"])
+def api_random():
+    on = request.values.get("on", "1") != "0"
+    if not on:
+        send_rotation(0, False)
+        return _ok(random=False)
+    interval = request.values.get("interval", "3m")
+    send_rotation(ROTATION_MINUTES.get(interval) or 3, True)
+    return _ok(random=True, interval=interval)
+
+
+# ---- display settings ----------------------------------------------------
+def _api_set(item, value):
+    req = ART_SET_REQUEST.get(item)
+    if not req or value is None:
+        return _err("bad item or value")
+    try:
+        _fire(req, value=str(value))
+    except Exception as e:
+        return _err(str(e), 500)
+    return _ok(item=item, value=value)
+
+
+@app.route("/api/brightness", methods=["GET", "POST"])
+def api_brightness():
+    return _api_set("brightness", request.values.get("value"))
+
+
+@app.route("/api/warmth", methods=["GET", "POST"])
+def api_warmth():
+    return _api_set("color_temperature", request.values.get("value"))
+
+
+@app.route("/api/setting", methods=["GET", "POST"])
+def api_setting():
+    return _api_set(request.values.get("item", ""), request.values.get("value"))
+
+
+@app.route("/api/settings")
+def api_settings():
+    return settings_data()
+
+
+# ---- matte / filter (default to the image currently on screen) -----------
+def _target_id():
+    cid = request.values.get("id")
+    if cid:
+        return cid
+    _, current = user_images()
+    return current
+
+
+@app.route("/api/matte", methods=["GET", "POST"])
+def api_matte():
+    mtype = request.values.get("type", "")
+    mcolor = request.values.get("color", "")
+    if mtype == "none":
+        matte_id = "none"
+    elif mtype in MATTE_TYPES:
+        matte_id = f"{mtype}_{mcolor}" if mcolor in MATTE_COLORS else mtype
+    else:
+        return _err("type must be one of " + ", ".join(MATTE_TYPES))
+    cid = _target_id()
+    if not cid:
+        return _err("no image on screen", 404)
+    try:
+        _fire_each("change_matte", [cid], matte_id=matte_id)
+    except Exception as e:
+        return _err(str(e), 500)
+    return _ok(id=cid, matte=matte_id)
+
+
+@app.route("/api/filter", methods=["GET", "POST"])
+def api_filter():
+    filt = request.values.get("filter", "")
+    if filt not in PHOTO_FILTERS:
+        return _err("filter must be one of " + ", ".join(PHOTO_FILTERS))
+    cid = _target_id()
+    if not cid:
+        return _err("no image on screen", 404)
+    try:
+        _fire_each("set_photo_filter", [cid], filter_id=filt)
+    except Exception as e:
+        return _err(str(e), 500)
+    return _ok(id=cid, filter=filt)
 
 
 def prewarm_cache():
