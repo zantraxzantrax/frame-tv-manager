@@ -2,3 +2,4 @@ samsungtvws>=2.6.0
 flask>=3.0
 pillow>=10.0
 cryptography>=42.0  # verifies Alexa request signatures (/alexa endpoint)
+waitress>=3.0       # production WSGI server (the public /alexa endpoint)

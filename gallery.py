@@ -1369,4 +1369,17 @@ if __name__ == "__main__":
     if os.environ.get("PREWARM", "1") != "0":
         threading.Thread(target=prewarm_cache, daemon=True).start()
     print(f"Frame TV Gallery -> http://{bind}:{port}")
-    app.run(host=bind, port=port, threaded=True)
+    # Prefer waitress (a real WSGI server) over Flask's dev server, since the
+    # /alexa endpoint is reached from the public internet. Set GALLERY_DEV=1 to
+    # force the dev server (e.g. for local debugging).
+    serve = None
+    if os.environ.get("GALLERY_DEV", "0") != "1":
+        try:
+            from waitress import serve
+        except ImportError:
+            print("[server] waitress not installed; using Flask dev server",
+                  flush=True)
+    if serve:
+        serve(app, host=bind, port=port, threads=8)
+    else:
+        app.run(host=bind, port=port, threaded=True)
