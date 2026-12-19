@@ -1314,6 +1314,7 @@ def _alexa_app_id(event):
 def alexa():
     import alexa_verify  # lazy: only the voice endpoint needs `cryptography`
     raw = request.get_data()
+    print(f"[alexa] POST received ({len(raw)} bytes)", flush=True)
     try:
         alexa_verify.verify(request.headers, raw)
         event = request.get_json(force=True, silent=True) or {}
@@ -1324,6 +1325,9 @@ def alexa():
     if ALEXA_SKILL_ID and _alexa_app_id(event) != ALEXA_SKILL_ID:
         print("[alexa] rejected: wrong applicationId", flush=True)
         abort(400)
+    req = event.get("request") or {}
+    label = (req.get("intent") or {}).get("name") or req.get("type")
+    print(f"[alexa] verified; handling {label}", flush=True)
     return jsonify(alexa_dispatch(event))
 
 
