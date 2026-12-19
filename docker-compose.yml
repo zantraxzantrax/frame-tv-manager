@@ -13,6 +13,12 @@ services:
       - FRAME_TV_HOST=${FRAME_TV_HOST}
       - GALLERY_BIND=0.0.0.0
       - PORT=5000
+      # Optional. The TV's MAC, so voice/API "power on" (Wake-on-LAN) works
+      # even after a cold start before the TV has been reached once.
+      - FRAME_TV_MAC=${FRAME_TV_MAC:-}
+      # Optional. Your Alexa skill's id, so the /alexa voice endpoint only
+      # answers your own skill. Request signatures are verified regardless.
+      - ALEXA_SKILL_ID=${ALEXA_SKILL_ID:-}
     volumes:
       # Keeps the pairing token, TV config, and thumbnail cache across restarts.
       - ./data:/data

@@ -1,0 +1,205 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "frame art",
+      "intents": [
+        { "name": "AMAZON.CancelIntent", "samples": [] },
+        { "name": "AMAZON.HelpIntent", "samples": [] },
+        { "name": "AMAZON.StopIntent", "samples": [] },
+        { "name": "AMAZON.NavigateHomeIntent", "samples": [] },
+        { "name": "AMAZON.FallbackIntent", "samples": [] },
+        { "name": "AMAZON.NextIntent", "samples": [] },
+        { "name": "AMAZON.PreviousIntent", "samples": [] },
+        {
+          "name": "NextArtIntent",
+          "samples": [
+            "next", "next art", "next piece", "next picture",
+            "show the next one", "show me the next piece", "change it",
+            "change the art", "skip this one"
+          ]
+        },
+        {
+          "name": "PreviousArtIntent",
+          "samples": [
+            "previous", "go back", "the last one", "the last picture",
+            "show the previous piece", "show me the previous one"
+          ]
+        },
+        {
+          "name": "PowerOnIntent",
+          "samples": [
+            "turn on the frame", "turn the frame on", "wake the frame",
+            "wake up the frame", "switch to art mode", "turn on art mode",
+            "show my art", "turn on the tv"
+          ]
+        },
+        {
+          "name": "ArtModeOffIntent",
+          "samples": [
+            "turn off art mode", "art mode off", "exit art mode"
+          ]
+        },
+        {
+          "name": "PlayRandomIntent",
+          "slots": [
+            { "name": "Duration", "type": "DurationType" }
+          ],
+          "samples": [
+            "play random", "shuffle", "shuffle my art", "randomize",
+            "start the slideshow", "shuffle every {Duration}",
+            "play random every {Duration}", "shuffle my art every {Duration}"
+          ]
+        },
+        {
+          "name": "StopRotationIntent",
+          "samples": [
+            "stop shuffling", "stop the slideshow", "stop rotating",
+            "stop changing the art", "stop shuffle", "hold this one"
+          ]
+        },
+        {
+          "name": "SetRotationIntent",
+          "slots": [
+            { "name": "Duration", "type": "DurationType" }
+          ],
+          "samples": [
+            "change every {Duration}", "rotate every {Duration}",
+            "change the art every {Duration}", "switch every {Duration}",
+            "change it every {Duration}"
+          ]
+        },
+        {
+          "name": "SetBrightnessIntent",
+          "slots": [
+            { "name": "Level", "type": "AMAZON.NUMBER" }
+          ],
+          "samples": [
+            "set brightness to {Level}", "set the brightness to {Level}",
+            "brightness {Level}", "make the brightness {Level}",
+            "dim to {Level}", "brighten to {Level}"
+          ]
+        },
+        {
+          "name": "SetWarmthIntent",
+          "slots": [
+            { "name": "Level", "type": "AMAZON.NUMBER" }
+          ],
+          "samples": [
+            "set warmth to {Level}", "set the warmth to {Level}",
+            "set the color temperature to {Level}", "warmth {Level}"
+          ]
+        },
+        {
+          "name": "SetMatteIntent",
+          "slots": [
+            { "name": "MatteType", "type": "MatteTypeType" },
+            { "name": "MatteColor", "type": "MatteColorType" }
+          ],
+          "samples": [
+            "set the matte to {MatteType}",
+            "set the matte to {MatteType} {MatteColor}",
+            "change the matte to {MatteType}",
+            "use the {MatteType} matte",
+            "use a {MatteType} {MatteColor} matte",
+            "matte {MatteType}",
+            "remove the matte"
+          ]
+        },
+        {
+          "name": "SetFilterIntent",
+          "slots": [
+            { "name": "Filter", "type": "FilterType" }
+          ],
+          "samples": [
+            "set the filter to {Filter}", "change the filter to {Filter}",
+            "apply the {Filter} filter", "use the {Filter} filter",
+            "remove the filter", "filter {Filter}"
+          ]
+        }
+      ],
+      "types": [
+        {
+          "name": "DurationType",
+          "values": [
+            { "name": { "value": "3m", "synonyms": ["3 minutes", "three minutes", "3 minute"] } },
+            { "name": { "value": "15m", "synonyms": ["15 minutes", "fifteen minutes", "15 minute"] } },
+            { "name": { "value": "1h", "synonyms": ["1 hour", "an hour", "one hour", "hourly", "60 minutes"] } },
+            { "name": { "value": "12h", "synonyms": ["12 hours", "twelve hours", "half a day"] } },
+            { "name": { "value": "1d", "synonyms": ["1 day", "a day", "one day", "daily", "24 hours"] } },
+            { "name": { "value": "7d", "synonyms": ["7 days", "a week", "one week", "seven days", "weekly"] } }
+          ]
+        },
+        {
+          "name": "MatteTypeType",
+          "values": [
+            { "name": { "value": "none", "synonyms": ["no matte", "nothing", "without a matte"] } },
+            { "name": { "value": "modernthin", "synonyms": ["modern thin", "thin", "thin modern"] } },
+            { "name": { "value": "modern" } },
+            { "name": { "value": "modernwide", "synonyms": ["modern wide", "wide", "wide modern"] } },
+            { "name": { "value": "flexible" } },
+            { "name": { "value": "shadowbox", "synonyms": ["shadow box"] } },
+            { "name": { "value": "panoramic", "synonyms": ["panorama"] } },
+            { "name": { "value": "triptych" } },
+            { "name": { "value": "mix" } },
+            { "name": { "value": "squares", "synonyms": ["square"] } }
+          ]
+        },
+        {
+          "name": "MatteColorType",
+          "values": [
+            { "name": { "value": "black" } },
+            { "name": { "value": "neutral" } },
+            { "name": { "value": "antique" } },
+            { "name": { "value": "warm" } },
+            { "name": { "value": "polar" } },
+            { "name": { "value": "sand" } },
+            { "name": { "value": "seafoam", "synonyms": ["sea foam"] } },
+            { "name": { "value": "sage" } },
+            { "name": { "value": "burgandy", "synonyms": ["burgundy"] } },
+            { "name": { "value": "navy" } },
+            { "name": { "value": "apricot" } },
+            { "name": { "value": "byzantine" } },
+            { "name": { "value": "lavender" } },
+            { "name": { "value": "redorange", "synonyms": ["red orange", "red-orange"] } }
+          ]
+        },
+        {
+          "name": "FilterType",
+          "values": [
+            { "name": { "value": "None", "synonyms": ["none", "no filter", "off"] } },
+            { "name": { "value": "Aqua", "synonyms": ["aqua"] } },
+            { "name": { "value": "ArtDeco", "synonyms": ["art deco", "deco"] } },
+            { "name": { "value": "Ink", "synonyms": ["ink"] } },
+            { "name": { "value": "Wash", "synonyms": ["wash"] } },
+            { "name": { "value": "Pastel", "synonyms": ["pastel"] } },
+            { "name": { "value": "Feuve", "synonyms": ["feuve", "fauve"] } }
+          ]
+        }
+      ]
+    },
+    "dialog": {
+      "intents": [
+        {
+          "name": "SetBrightnessIntent",
+          "slots": [
+            { "name": "Level", "type": "AMAZON.NUMBER", "elicitationRequired": true, "confirmationRequired": false,
+              "prompts": { "elicitation": "Elicit.Slot.Brightness.Level" } }
+          ]
+        },
+        {
+          "name": "SetWarmthIntent",
+          "slots": [
+            { "name": "Level", "type": "AMAZON.NUMBER", "elicitationRequired": true, "confirmationRequired": false,
+              "prompts": { "elicitation": "Elicit.Slot.Warmth.Level" } }
+          ]
+        }
+      ]
+    },
+    "prompts": [
+      { "id": "Elicit.Slot.Brightness.Level",
+        "variations": [ { "type": "PlainText", "value": "What brightness, from zero to ten?" } ] },
+      { "id": "Elicit.Slot.Warmth.Level",
+        "variations": [ { "type": "PlainText", "value": "What warmth, from zero to ten?" } ] }
+    ]
+  }
+}

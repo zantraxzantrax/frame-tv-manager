@@ -1,0 +1,43 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "en-US": {
+          "name": "Frame Art",
+          "summary": "Control your Samsung Frame TV's art over your network, by voice.",
+          "description": "Show the next or previous piece, turn on the frame and switch to art mode, shuffle your art on a schedule, and adjust brightness, warmth, matte and filter \u2014 all by voice. Talks to your own Frame TV manager running on your home network. For personal use.",
+          "examplePhrases": [
+            "Alexa, tell frame art to show the next piece",
+            "Alexa, ask frame art to play random every fifteen minutes",
+            "Alexa, tell frame art to turn on the frame"
+          ],
+          "keywords": ["frame", "art", "samsung", "gallery", "picture"]
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": ["US"],
+      "distributionMode": "PRIVATE",
+      "category": "SMART_HOME",
+      "automaticDistribution": { "isActive": false }
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://REPLACE_WITH_TUNNEL_HOST/alexa",
+          "sslCertificateType": "Trusted"
+        }
+      }
+    },
+    "privacyAndCompliance": {
+      "allowsPurchases": false,
+      "usesPersonalInfo": false,
+      "isChildDirected": false,
+      "isExportCompliant": true,
+      "containsAds": false,
+      "locales": {
+        "en-US": { "privacyPolicyUrl": "", "termsOfUseUrl": "" }
+      }
+    }
+  }
+}

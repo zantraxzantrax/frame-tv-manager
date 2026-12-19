@@ -14,7 +14,7 @@ import threading
 import time
 import zipfile
 
-from flask import (Flask, Response, abort, redirect, request,
+from flask import (Flask, Response, abort, jsonify, redirect, request,
                    send_file, url_for)
 from PIL import Image
 
@@ -23,6 +23,10 @@ from frame_config import DATA_DIR, get_art, get_tv, resolve_host
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 USER_PREFIX = "MY_"  # your uploads; Art Store items use other prefixes (SAM- etc.)
 PANEL = (3840, 2160)  # Frame 4K panel, 16:9
+# Your Alexa skill's id, so the /alexa endpoint only answers your own skill.
+# Set it once the skill exists (ALEXA_SKILL_ID env / compose). Empty = skip the
+# check (request signatures are still verified regardless).
+ALEXA_SKILL_ID = os.environ.get("ALEXA_SKILL_ID", "")
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 HOST = resolve_host()  # find the TV once at startup
@@ -1107,6 +1111,220 @@ def api_filter():
     except Exception as e:
         return _err(str(e), 500)
     return _ok(id=cid, filter=filt)
+
+
+# ============================================================================
+# Alexa voice endpoint — a single /alexa webhook for a custom Alexa skill.
+# Amazon POSTs a signed JSON request here; we verify it really came from Alexa,
+# map the intent to the same TV calls the web UI and /api use, and reply with
+# spoken text. Reached from Amazon's cloud over a public HTTPS tunnel.
+# ============================================================================
+
+def _speak(text, end=True):
+    return {"version": "1.0",
+            "response": {"outputSpeech": {"type": "PlainText", "text": text},
+                         "shouldEndSession": end}}
+
+
+def _slot(intent, name):
+    """The resolved (canonical) value of a slot, or its raw spoken value.
+
+    The interaction model's custom slot types map spoken synonyms onto canonical
+    names that match our internal keys (e.g. "modern thin" -> "modernthin"), so
+    we prefer the resolution when Alexa matched one."""
+    slot = (intent.get("slots") or {}).get(name) or {}
+    for auth in (slot.get("resolutions", {})
+                 .get("resolutionsPerAuthority", []) or []):
+        if auth.get("status", {}).get("code") == "ER_SUCCESS_MATCH":
+            vals = auth.get("values") or []
+            if vals:
+                return vals[0]["value"]["name"]
+    return slot.get("value")
+
+
+_SPOKEN_INTERVAL = {"3m": "3 minutes", "15m": "15 minutes", "1h": "hour",
+                    "12h": "12 hours", "1d": "day", "7d": "week"}
+
+
+def _i_next(intent):
+    return _speak("Showing the next piece." if _step(1) else "No art to show.")
+
+
+def _i_previous(intent):
+    return _speak("Showing the previous piece." if _step(-1)
+                  else "No art to show.")
+
+
+def _i_power_on(intent):
+    mac = tv_mac()
+    if mac:
+        _wol(mac)
+    try:
+        time.sleep(2)
+        _fire("set_artmode_status", value="on")
+    except Exception as e:  # noqa: BLE001  (TV may still be waking)
+        print(f"[alexa] power-on art mode: {e}", flush=True)
+    return _speak("Turning on the frame and switching to art mode.")
+
+
+def _i_artmode_off(intent):
+    _fire("set_artmode_status", value="off")
+    return _speak("Turning art mode off.")
+
+
+def _i_play_random(intent):
+    interval = _slot(intent, "Duration")
+    if interval not in ROTATION_MINUTES or interval == "off":
+        interval = "3m"
+    send_rotation(ROTATION_MINUTES[interval], True)
+    return _speak(f"Shuffling your art every {_SPOKEN_INTERVAL[interval]}.")
+
+
+def _i_stop_rotation(intent):
+    send_rotation(0, False)
+    return _speak("Stopped rotating. Holding on the current piece.")
+
+
+def _i_set_rotation(intent):
+    interval = _slot(intent, "Duration")
+    if interval not in ROTATION_MINUTES or interval == "off":
+        return _speak("Say a time like 15 minutes, 1 hour, or 1 day.")
+    send_rotation(ROTATION_MINUTES[interval], False)
+    return _speak(f"Changing your art every {_SPOKEN_INTERVAL[interval]}.")
+
+
+def _i_level(intent, item, label):
+    raw = _slot(intent, "Level")
+    try:
+        value = int(float(raw))
+    except (TypeError, ValueError):
+        return _speak(f"Say a number for the {label}.")
+    value = max(0, min(10, value))  # the Frame's scale for these is 0 to 10
+    res = _api_set(item, value)
+    ok = isinstance(res, dict) and res.get("ok")
+    return _speak(f"{label.capitalize()} set to {value}." if ok
+                  else f"Sorry, I couldn't set the {label}.")
+
+
+def _i_brightness(intent):
+    return _i_level(intent, "brightness", "brightness")
+
+
+def _i_warmth(intent):
+    return _i_level(intent, "color_temperature", "warmth")
+
+
+def _i_matte(intent):
+    mtype = _slot(intent, "MatteType")
+    mcolor = _slot(intent, "MatteColor")
+    if not mtype or mtype == "none":
+        matte_id = "none"
+    elif mtype in MATTE_TYPES:
+        matte_id = f"{mtype}_{mcolor}" if mcolor in MATTE_COLORS else mtype
+    else:
+        return _speak("I didn't catch the matte style.")
+    _, current = user_images()
+    if not current:
+        return _speak("There's no image on screen to change.")
+    _fire_each("change_matte", [current], matte_id=matte_id)
+    return _speak("Removed the matte." if matte_id == "none"
+                  else "Updated the matte.")
+
+
+def _i_filter(intent):
+    filt = _slot(intent, "Filter") or "None"
+    if filt not in PHOTO_FILTERS:
+        return _speak("I didn't catch the filter.")
+    _, current = user_images()
+    if not current:
+        return _speak("There's no image on screen to change.")
+    _fire_each("set_photo_filter", [current], filter_id=filt)
+    return _speak("Removed the filter." if filt == "None"
+                  else "Updated the filter.")
+
+
+_HELP = ("You can say: next, or previous; turn on the frame; play random every "
+         "fifteen minutes, or stop shuffling; set brightness to five; set the "
+         "matte to modern thin; or set the filter to ink.")
+
+
+def _i_help(intent):
+    return _speak(_HELP, end=False)
+
+
+def _i_stop(intent):
+    return _speak("Okay.")
+
+
+def _i_unknown(intent):
+    return _speak("I can show the next or previous piece, turn on the frame, "
+                  "shuffle your art, or change brightness, warmth, matte, and "
+                  "filter. Say help for examples.")
+
+
+_ALEXA_INTENTS = {
+    "NextArtIntent": _i_next,
+    "AMAZON.NextIntent": _i_next,
+    "PreviousArtIntent": _i_previous,
+    "AMAZON.PreviousIntent": _i_previous,
+    "PowerOnIntent": _i_power_on,
+    "ArtModeOffIntent": _i_artmode_off,
+    "PlayRandomIntent": _i_play_random,
+    "StopRotationIntent": _i_stop_rotation,
+    "SetRotationIntent": _i_set_rotation,
+    "SetBrightnessIntent": _i_brightness,
+    "SetWarmthIntent": _i_warmth,
+    "SetMatteIntent": _i_matte,
+    "SetFilterIntent": _i_filter,
+    "AMAZON.HelpIntent": _i_help,
+    "AMAZON.StopIntent": _i_stop,
+    "AMAZON.CancelIntent": _i_stop,
+    "AMAZON.NavigateHomeIntent": _i_stop,
+    "AMAZON.FallbackIntent": _i_unknown,
+}
+
+
+def alexa_dispatch(event):
+    """Turn a parsed Alexa request into a response dict (no verification here)."""
+    req = event.get("request") or {}
+    rtype = req.get("type")
+    if rtype == "LaunchRequest":
+        return _speak("Frame art is ready. " + _HELP, end=False)
+    if rtype == "SessionEndedRequest":
+        return _speak("", end=True)
+    if rtype != "IntentRequest":
+        return _i_unknown({})
+    intent = req.get("intent") or {}
+    handler = _ALEXA_INTENTS.get(intent.get("name"), _i_unknown)
+    try:
+        return handler(intent)
+    except Exception as e:  # noqa: BLE001
+        print(f"[alexa] intent {intent.get('name')} failed: {e}", flush=True)
+        return _speak("Sorry, something went wrong talking to the frame.")
+
+
+def _alexa_app_id(event):
+    sess = (event.get("session") or {}).get("application") or {}
+    ctx = ((event.get("context") or {}).get("System") or {}).get("application") \
+        or {}
+    return sess.get("applicationId") or ctx.get("applicationId")
+
+
+@app.route("/alexa", methods=["POST"])
+def alexa():
+    import alexa_verify  # lazy: only the voice endpoint needs `cryptography`
+    raw = request.get_data()
+    try:
+        alexa_verify.verify(request.headers, raw)
+        event = request.get_json(force=True, silent=True) or {}
+        alexa_verify.check_timestamp((event.get("request") or {}).get("timestamp"))
+    except alexa_verify.AlexaVerifyError as e:
+        print(f"[alexa] rejected: {e}", flush=True)
+        abort(400)
+    if ALEXA_SKILL_ID and _alexa_app_id(event) != ALEXA_SKILL_ID:
+        print("[alexa] rejected: wrong applicationId", flush=True)
+        abort(400)
+    return jsonify(alexa_dispatch(event))
 
 
 def prewarm_cache():
